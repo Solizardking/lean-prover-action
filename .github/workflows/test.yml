@@ -11,3 +11,54 @@ jobs:
         with:
           node-version: 24
       - run: npm test
+
+  # Runs the action itself (uses: ./) against a local HTTPS mock prover. No secrets needed.
+  action-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Start local HTTPS mock prover
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+            -addext subjectAltName=IP:127.0.0.1 -keyout /tmp/mock.key -out /tmp/mock.crt 2>/dev/null
+          node test/mock-prover.mjs /tmp/mock.crt /tmp/mock.key 8443 &
+          for i in $(seq 1 20); do curl -sk https://127.0.0.1:8443/ >/dev/null && break; sleep 0.5; done
+      - name: Action passes a valid file (after one 429 retry)
+        id: pass
+        uses: ./
+        env:
+          NODE_EXTRA_CA_CERTS: /tmp/mock.crt
+        with:
+          api-key: lpk_ci_mock_key_0123456789abcdef
+          endpoint: https://127.0.0.1:8443
+          paths: test/fixtures/pass
+          timeout: '30'
+      - name: Check outputs
+        env:
+          VERIFIED: ${{ steps.pass.outputs.verified }}
+          FAILED: ${{ steps.pass.outputs.failed }}
+          TOTAL: ${{ steps.pass.outputs.total }}
+        run: |
+          echo "verified=$VERIFIED failed=$FAILED total=$TOTAL"
+          test "$VERIFIED" = 1 && test "$FAILED" = 0 && test "$TOTAL" = 1
+      - name: Action fails an unverified file
+        id: fail
+        uses: ./
+        continue-on-error: true
+        env:
+          NODE_EXTRA_CA_CERTS: /tmp/mock.crt
+        with:
+          api-key: lpk_ci_mock_key_0123456789abcdef
+          endpoint: https://127.0.0.1:8443
+          paths: test/fixtures/fail
+          timeout: '30'
+      - name: Check the failure was reported
+        env:
+          OUTCOME: ${{ steps.fail.outcome }}
+          FAILED: ${{ steps.fail.outputs.failed }}
+        run: |
+          echo "outcome=$OUTCOME failed=$FAILED"
+          test "$OUTCOME" = failure && test "$FAILED" = 1

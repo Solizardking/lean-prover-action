@@ -1,6 +1,6 @@
-name: 'LEAN Prover'
+name: 'LeanLab Prover'
 description: 'Check Lean 4 files with the LEAN prover kernel. A file passes only when the prover reports verified: true.'
-author: 'Clawd'
+author: 'Musebook'
 branding:
   icon: 'check-circle'
   color: 'green'
@@ -28,6 +28,10 @@ inputs:
     description: 'Seconds to wait for one file, including retries while the prover is busy.'
     required: false
     default: '300'
+  max-retries:
+    description: 'Maximum retries per file while the prover is busy (429) or waking up (502/503/504). Retries also stop at the per-file timeout.'
+    required: false
+    default: '10'
   max-files:
     description: 'Stop with an error if more than this many files match.'
     required: false
