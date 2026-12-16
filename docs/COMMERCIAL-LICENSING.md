@@ -8,6 +8,12 @@ The Action v1.0.0 shipped under the [MIT license at the release tag](https://git
 
 The public Action client and the hosted LEAN Prover are separate. The Action's MIT license does not grant a prover account, API keys, hosted capacity, redistribution rights in separately licensed backend source, or service-level commitments. Any commercial hosted access is subject to the operator's separately approved terms.
 
+## Owner and release baseline
+
+8bit (Solizardking) identifies as the rights holder for original CLAWD-controlled Action material. This records the owner's declaration, not independent verification of title or approval to relicense third-party contributions.
+
+As of December 16, 2026, v1.0.1 and main point to the same source commit (`77a6073f83baabfc47ae550e11e220d4b6454a61`). The v1.0.1 tree remains MIT. There is no unreleased implementation in this comparison to designate under CSL-2.0. Do not cut a license-only replacement of the same code or move the v1 alias as part of a commercial release.
+
 ## Proposed future scope
 
 Use the existing [CLAWD Sovereign License v2.0 review draft](https://github.com/Solizardking/solana-clawd-ai-training/blob/main/docs/licensing/CSL-2.0-DRAFT.md) as the starting point for new original CLAWD-controlled material. Do not relabel the MIT release. Once adopted, the proposed community terms would permit noncommercial review and contribution; commercial use of covered material would need written permission from the rights holder.
@@ -27,4 +33,4 @@ Use the existing [CLAWD Sovereign License v2.0 review draft](https://github.com/
 4. Approve a new versioned scope manifest: licensor, exact revision, effective date, covered new paths or changes, explicit exclusions, and retained MIT notices. Update package metadata only if accurate for the actual artifact.
 5. Use a separate future major version or private commercial distribution; keep the existing v1 tags unchanged. Do not publish a restricted release until the owner approves the exact terms, scope and release.
 
-Adoption record: licensor pending; effective date none; covered material none; prior grants preserved.
+Adoption record: declared rights holder 8bit (Solizardking); effective date none; covered material none; prior grants preserved.
