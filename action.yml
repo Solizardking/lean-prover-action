@@ -1,0 +1,44 @@
+name: 'LEAN Prover'
+description: 'Check Lean 4 files with the LEAN prover kernel. A file passes only when the prover reports verified: true.'
+author: 'Clawd'
+branding:
+  icon: 'check-circle'
+  color: 'green'
+inputs:
+  api-key:
+    description: 'Your prover API key (lpk_...). Store it as a repository secret. Mint one at https://lean.trading/prover.'
+    required: true
+  paths:
+    description: 'Files, directories or simple globs to check, one per line. Directories are searched for *.lean. Default: every .lean file under the workspace.'
+    required: false
+    default: '.'
+  mode:
+    description: '`verify` checks the source as written. `prove` asks the prover to fill holes (sorry) first, then kernel-checks.'
+    required: false
+    default: 'verify'
+  project:
+    description: 'Lean project to check against: core or mathlib.'
+    required: false
+    default: 'core'
+  endpoint:
+    description: 'Prover base URL. Must be https. The API key is sent only here.'
+    required: false
+    default: 'https://prover.clawdcompute.us'
+  timeout:
+    description: 'Seconds to wait for one file, including retries while the prover is busy.'
+    required: false
+    default: '300'
+  max-files:
+    description: 'Stop with an error if more than this many files match.'
+    required: false
+    default: '50'
+outputs:
+  verified:
+    description: 'Number of files the prover verified.'
+  failed:
+    description: 'Number of files not verified (failed, timed out, or errored).'
+  total:
+    description: 'Number of files checked.'
+runs:
+  using: 'node24'
+  main: 'src/index.mjs'
