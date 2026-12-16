@@ -1,4 +1,5 @@
-import { readFileSync, appendFileSync } from 'node:fs';
+import { readFileSync, appendFileSync, realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { resolveFiles } from './files.mjs';
 import { checkSource } from './prover.mjs';
 
@@ -21,6 +22,8 @@ export async function main(env = process.env, deps = {}) {
   if (!/^https:\/\/[^/\s]+$/.test(endpoint)) throw new Error('endpoint must be an https origin, for example https://prover.clawdcompute.us');
   const timeoutSec = Number(input('timeout', '300'));
   if (!Number.isFinite(timeoutSec) || timeoutSec < 10 || timeoutSec > 3600) throw new Error('timeout must be between 10 and 3600 seconds');
+  const maxRetries = Number(input('max-retries', '10'));
+  if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 50) throw new Error('max-retries must be an integer between 0 and 50');
   const maxFiles = Number(input('max-files', '50'));
   if (!Number.isInteger(maxFiles) || maxFiles < 1) throw new Error('max-files must be a positive integer');
 
@@ -34,7 +37,7 @@ export async function main(env = process.env, deps = {}) {
     const source = readFileSync(f.abs, 'utf8');
     let res;
     if (Buffer.byteLength(source, 'utf8') > MAX_BYTES) res = { status: 'prover_error', verified: false, detail: `File is over ${MAX_BYTES} bytes.` };
-    else res = await checkSource({ endpoint, apiKey, route: mode, source, project, deadline: Date.now() + timeoutSec * 1000, fetchImpl: deps.fetchImpl });
+    else res = await checkSource({ endpoint, apiKey, route: mode, source, project, deadline: Date.now() + timeoutSec * 1000, fetchImpl: deps.fetchImpl, maxRetries });
     results.push({ file: f.rel, ...res });
     console.log(`${res.verified ? 'PASS' : 'FAIL'} ${f.rel} (${res.status})`);
     if (!res.verified) console.log(`::error file=${esc(f.rel)}::${esc(`${res.status}: ${res.detail}`)}`);
@@ -52,6 +55,12 @@ export async function main(env = process.env, deps = {}) {
   if (failed) throw new Error(`${failed} of ${files.length} file(s) not verified.`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Compare resolved, percent-encoded URLs so the entrypoint still runs from paths with spaces or symlinks.
+function isEntrypoint() {
+  if (!process.argv[1]) return false;
+  try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; } catch { return false; }
+}
+
+if (isEntrypoint()) {
   main().catch((e) => { console.log(`::error::${esc(e.message)}`); process.exitCode = 1; });
 }
