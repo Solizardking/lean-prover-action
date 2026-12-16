@@ -135,3 +135,64 @@ test('entrypoint stops after a rejected key instead of hammering the prover', as
   assert.equal(n, 1);
   await t.done();
 });
+
+// --- Added for Marketplace readiness ---
+import { symlinkSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { parseRetryAfter } from '../src/prover.mjs';
+
+test('symlinks that leave the workspace are refused or skipped', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'lpa-out-'));
+  writeFileSync(join(outside, 'secret.lean'), 'theorem s : True := trivial');
+  const d = ws();
+  symlinkSync(join(outside, 'secret.lean'), join(d, 'link.lean'));
+  symlinkSync(outside, join(d, 'outdir'));
+  symlinkSync(join(d, 'A.lean'), join(d, 'inside.lean')); // stays inside: allowed
+  assert.throws(() => resolveFiles('link.lean', d), /symlink/);
+  assert.throws(() => resolveFiles('outdir', d), /symlink/);
+  assert.throws(() => resolveFiles('outdir/secret.lean', d), /symlink/);
+  const want = ['A.lean', 'inside.lean', 'proofs/B.lean', 'proofs/sub/C.lean'];
+  assert.deepEqual(resolveFiles('.', d).map((f) => f.rel), want);
+  assert.deepEqual(resolveFiles('**/*.lean', d).map((f) => f.rel), want);
+});
+
+test('Retry-After: seconds and HTTP-date', () => {
+  const now = Date.parse('2026-12-16T19:00:00Z');
+  assert.equal(parseRetryAfter('2', now), 2000);
+  assert.equal(parseRetryAfter('Wed, 16 Dec 2026 19:00:20 GMT', now), 20000);
+  assert.equal(parseRetryAfter('Wed, 16 Dec 2026 18:59:00 GMT', now), 0);
+  assert.equal(parseRetryAfter('soon', now), null);
+  assert.equal(parseRetryAfter(null, now), null);
+});
+
+test('503 (waking up) is retried; redirects are not followed; retries are capped', async () => {
+  let n = 0; const waits = [];
+  const fetchImpl = async (u, init) => { assert.equal(init.redirect, 'manual'); return ++n < 2 ? new Response('', { status: 503 }) : new Response('{"verified":true}'); };
+  let r = await checkSource({ endpoint: 'https://p.example', apiKey: KEY, route: 'verify', source: 'x', project: 'core', deadline: Date.now() + 120_000, fetchImpl, wait: async (ms) => waits.push(ms) });
+  assert.equal(r.verified, true); assert.equal(waits.length, 1);
+  r = await checkSource({ endpoint: 'https://p.example', apiKey: KEY, route: 'verify', source: 'x', project: 'core', deadline: deadline(), fetchImpl: async () => new Response('', { status: 301, headers: { location: 'http://evil.example' } }) });
+  assert.equal(r.verified, false); assert.match(r.detail, /redirect/);
+  let calls = 0;
+  r = await checkSource({ endpoint: 'https://p.example', apiKey: KEY, route: 'verify', source: 'x', project: 'core', deadline: Date.now() + 3_600_000, fetchImpl: async () => { calls++; return new Response('', { status: 429, headers: { 'retry-after': '1' } }); }, wait: async () => {} });
+  assert.equal(r.status, 'busy'); assert.equal(calls, 11);
+  calls = 0;
+  r = await checkSource({ endpoint: 'https://p.example', apiKey: KEY, route: 'verify', source: 'x', project: 'core', deadline: Date.now() + 3_600_000, maxRetries: 2, fetchImpl: async () => { calls++; return new Response('', { status: 429 }); }, wait: async () => {} });
+  assert.equal(r.status, 'busy'); assert.equal(calls, 3);
+});
+
+test('chat-completion output is never treated as verified', async () => {
+  const chat = { object: 'chat.completion', choices: [{ message: { role: 'assistant', content: 'theorem t : True := trivial' } }] };
+  const r = await checkSource({ endpoint: 'https://p.example', apiKey: KEY, route: 'verify', source: 'x', project: 'core', deadline: deadline(), fetchImpl: reply(200, chat) });
+  assert.equal(r.verified, false);
+});
+
+test('CLI entrypoint runs from a path containing spaces', () => {
+  const src = fileURLToPath(new URL('../src/', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'lpa sp '));
+  mkdirSync(join(dir, 'src'));
+  for (const f of ['index.mjs', 'files.mjs', 'prover.mjs']) writeFileSync(join(dir, 'src', f), readFileSync(join(src, f)));
+  const res = spawnSync(process.execPath, [join(dir, 'src', 'index.mjs')], { encoding: 'utf8', env: { ...process.env, 'INPUT_API-KEY': '' } });
+  assert.equal(res.status, 1);
+  assert.match(res.stdout, /api-key/);
+});

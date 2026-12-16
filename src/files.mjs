@@ -1,17 +1,7 @@
-import { readdirSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 
 const SKIP = new Set(['.git', 'node_modules', '.lake', 'build']);
-
-function walk(dir, out) {
-  for (const name of readdirSync(dir)) {
-    if (SKIP.has(name)) continue;
-    const p = join(dir, name);
-    const st = statSync(p);
-    if (st.isDirectory()) walk(p, out);
-    else if (name.endsWith('.lean')) out.push(p);
-  }
-}
 
 function globToRe(glob) {
   const segs = glob.split('/');
@@ -24,11 +14,31 @@ function globToRe(glob) {
   return new RegExp(`^${re}$`);
 }
 
-/** Resolve the `paths` input to a sorted, de-duplicated list of .lean files inside the workspace. */
+/** Resolve the `paths` input to a sorted, de-duplicated list of .lean files inside the workspace.
+ *  Symlinks are followed only when they resolve to a location inside the workspace. */
 export function resolveFiles(pathsInput, root) {
   const base = resolve(root);
-  const inside = (p) => p === base || p.startsWith(base + sep);
+  let realBase;
+  try { realBase = realpathSync(base); } catch { realBase = base; }
+  const inside = (rp) => rp === realBase || rp.startsWith(realBase + sep);
+  /** 'in' | 'out' (resolves outside the workspace) | 'missing' */
+  const where = (p) => {
+    try { return inside(realpathSync(p)) ? 'in' : 'out'; } catch { return 'missing'; }
+  };
   const found = new Set();
+
+  // Walks a directory, silently skipping symlinks that leave the workspace and broken links.
+  const walk = (dir, out = found) => {
+    for (const name of readdirSync(dir)) {
+      if (SKIP.has(name)) continue;
+      const p = join(dir, name);
+      if (where(p) !== 'in') continue;
+      const st = statSync(p);
+      if (st.isDirectory()) walk(p, out);
+      else if (st.isFile() && name.endsWith('.lean')) out instanceof Set ? out.add(p) : out.push(p);
+    }
+  };
+
   const lines = String(pathsInput || '.').split('\n').map((l) => l.trim()).filter(Boolean);
   for (const line of lines) {
     if (/[*?]/.test(line)) {
@@ -39,10 +49,13 @@ export function resolveFiles(pathsInput, root) {
       continue;
     }
     const p = resolve(base, line);
-    if (!inside(p)) throw new Error(`path escapes the workspace: ${line}`);
-    let st;
-    try { st = statSync(p); } catch { throw new Error(`path not found: ${line}`); }
-    if (st.isDirectory()) { const all = []; walk(p, all); all.forEach((f) => found.add(f)); }
+    if (!(p === base || p.startsWith(base + sep))) throw new Error(`path escapes the workspace: ${line}`);
+    try { lstatSync(p); } catch { throw new Error(`path not found: ${line}`); }
+    const w = where(p);
+    if (w === 'out') throw new Error(`path escapes the workspace through a symlink: ${line}`);
+    if (w === 'missing') throw new Error(`path not found: ${line}`);
+    const st = statSync(p);
+    if (st.isDirectory()) walk(p);
     else if (p.endsWith('.lean')) found.add(p);
     else throw new Error(`not a .lean file: ${line}`);
   }
