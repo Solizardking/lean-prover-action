@@ -1,4 +1,4 @@
-# Musebook LEAN Prover Action
+# LeanLab Prover Action
 
 Check Lean 4 files in CI with the [Musebook LEAN prover](https://prover.clawdcompute.us). A file passes only when the Lean kernel reports `verified: true`.
 
