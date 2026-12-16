@@ -110,7 +110,7 @@ test('entrypoint rejects a bad key, non-https endpoint and bad mode before any r
 test('entrypoint end to end: one pass, one fail -> outputs, summary, error exit, key never printed', async () => {
   const t = await e2e({ files: { 'A.lean': 'theorem a : True := trivial', 'B.lean': 'theorem b : False := sorry' }, verdicts: [] });
   const seen = [];
-  const fetchImpl = async (url, init) => { seen.push({ url, auth: init.headers.authorization }); return new Response(JSON.stringify({ verified: seen.length === 1 })); };
+  const fetchImpl = async (url, init) => { if (url.endsWith('/health')) return new Response('{"ok":true}'); seen.push({ url, auth: init.headers.authorization }); return new Response(JSON.stringify({ verified: seen.length === 1 })); };
   const logs = []; const orig = console.log; console.log = (...a) => logs.push(a.join(' '));
   process.env.INPUT_ENDPOINT = 'https://prover.example';
   let err;
@@ -129,7 +129,7 @@ test('entrypoint end to end: one pass, one fail -> outputs, summary, error exit,
 test('entrypoint stops after a rejected key instead of hammering the prover', async () => {
   const t = await e2e({ files: { 'A.lean': 'x', 'B.lean': 'y', 'C.lean': 'z' }, verdicts: [] });
   let n = 0;
-  const fetchImpl = async () => { n++; return new Response('{}', { status: 401 }); };
+  const fetchImpl = async (url) => { if (url.endsWith('/health')) return new Response('{"ok":true}'); n++; return new Response('{}', { status: 401 }); };
   const orig = console.log; console.log = () => {}; process.env.INPUT_ENDPOINT = 'https://prover.example';
   try { await (await import('../src/index.mjs')).main(process.env, { fetchImpl }).catch(() => {}); } finally { console.log = orig; }
   assert.equal(n, 1);
@@ -191,7 +191,7 @@ test('CLI entrypoint runs from a path containing spaces', () => {
   const src = fileURLToPath(new URL('../src/', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'lpa sp '));
   mkdirSync(join(dir, 'src'));
-  for (const f of ['index.mjs', 'files.mjs', 'prover.mjs']) writeFileSync(join(dir, 'src', f), readFileSync(join(src, f)));
+  for (const f of ['index.mjs', 'files.mjs', 'prover.mjs', 'start.mjs']) writeFileSync(join(dir, 'src', f), readFileSync(join(src, f)));
   const res = spawnSync(process.execPath, [join(dir, 'src', 'index.mjs')], { encoding: 'utf8', env: { ...process.env, 'INPUT_API-KEY': '' } });
   assert.equal(res.status, 1);
   assert.match(res.stdout, /api-key/);

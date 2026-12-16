@@ -6,7 +6,7 @@ branding:
   color: 'green'
 inputs:
   api-key:
-    description: 'Your prover API key (lpk_...). Store it as a repository secret. Mint one at https://lean.trading/prover.'
+    description: 'Your prover CI key (lpk_...). Store it as a repository secret. One-time setup: add the key SHA-256 digest to the prover (see the README) — no wallet minting needed. Keys minted at https://lean.trading/prover also work.'
     required: true
   paths:
     description: 'Files, directories or simple globs to check, one per line. Directories are searched for *.lean. Default: every .lean file under the workspace.'
@@ -36,6 +36,21 @@ inputs:
     description: 'Stop with an error if more than this many files match.'
     required: false
     default: '50'
+  fly-api-token:
+    description: 'Fly API token for the prover app, so the action can start a stopped prover itself — no human deploy or wake-up first. Store it as a repository secret. Sent only to api.machines.dev.'
+    required: false
+  fly-app:
+    description: 'Fly app that serves the prover endpoint.'
+    required: false
+    default: 'musebook-prover'
+  start-prover:
+    description: '`auto` starts the prover only when /health does not answer ok. `always` starts it before every run. `never` never starts it (fails if it is down).'
+    required: false
+    default: 'auto'
+  start-timeout:
+    description: 'Seconds to wait for the prover to answer /health after starting it.'
+    required: false
+    default: '180'
 outputs:
   verified:
     description: 'Number of files the prover verified.'

@@ -10,6 +10,7 @@ const server = createServer({ cert: readFileSync(cert), key: readFileSync(key) }
   req.on('data', (c) => (body += c));
   req.on('end', () => {
     const send = (status, obj, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true });
     if (req.method !== 'POST' || !['/v1/verify', '/v1/prove'].includes(req.url)) return send(404, { error: 'not found' });
     if (!/^Bearer lpk_/.test(req.headers.authorization || '')) return send(401, { error: 'Authentication required' });
     let j;

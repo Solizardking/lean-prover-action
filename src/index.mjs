@@ -2,6 +2,7 @@ import { readFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolveFiles } from './files.mjs';
 import { checkSource } from './prover.mjs';
+import { ensureProver } from './start.mjs';
 
 const MAX_BYTES = 60_000;
 const input = (name, def = '') => (process.env[`INPUT_${name.toUpperCase().replace(/ /g, '_')}`] ?? def).trim();
@@ -12,7 +13,9 @@ const icon = { verified: '✅', not_verified: '❌', timed_out: '⏱️', busy: 
 export async function main(env = process.env, deps = {}) {
   const apiKey = input('api-key');
   if (apiKey) console.log(`::add-mask::${apiKey}`);
-  if (!/^lpk_[A-Za-z0-9_-]{16,128}$/.test(apiKey)) throw new Error('api-key must be a prover key starting with lpk_. Mint one at https://lean.trading/prover and store it as a repository secret.');
+  if (!/^lpk_[A-Za-z0-9_-]{16,128}$/.test(apiKey)) throw new Error('api-key must be a prover key starting with lpk_. See the README for the one-time CI key setup (or mint one at https://lean.trading/prover) and store it as a repository secret.');
+  const flyToken = input('fly-api-token');
+  if (flyToken) console.log(`::add-mask::${flyToken}`);
 
   const mode = input('mode', 'verify');
   if (mode !== 'verify' && mode !== 'prove') throw new Error('mode must be verify or prove');
@@ -26,11 +29,19 @@ export async function main(env = process.env, deps = {}) {
   if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 50) throw new Error('max-retries must be an integer between 0 and 50');
   const maxFiles = Number(input('max-files', '50'));
   if (!Number.isInteger(maxFiles) || maxFiles < 1) throw new Error('max-files must be a positive integer');
+  const startProver = input('start-prover', 'auto');
+  if (startProver !== 'auto' && startProver !== 'always' && startProver !== 'never') throw new Error('start-prover must be auto, always or never');
+  const flyApp = input('fly-app', 'musebook-prover');
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(flyApp)) throw new Error('fly-app must be a Fly app name (lowercase letters, digits and dashes)');
+  const startTimeoutSec = Number(input('start-timeout', '180'));
+  if (!Number.isFinite(startTimeoutSec) || startTimeoutSec < 10 || startTimeoutSec > 3600) throw new Error('start-timeout must be between 10 and 3600 seconds');
 
   const root = env.GITHUB_WORKSPACE || process.cwd();
   const files = resolveFiles(input('paths', '.') || '.', root);
   if (!files.length) throw new Error('No .lean files matched the paths input.');
   if (files.length > maxFiles) throw new Error(`${files.length} files matched; max-files is ${maxFiles}.`);
+
+  await ensureProver({ endpoint, mode: startProver, flyApp, flyToken, timeoutSec: startTimeoutSec, fetchImpl: deps.fetchImpl, now: deps.now, wait: deps.wait, log: (m) => console.log(m) });
 
   const results = [];
   for (const f of files) {

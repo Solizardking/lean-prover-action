@@ -1,6 +1,6 @@
 {
   "name": "lean-prover-action",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "GitHub Action that checks Lean 4 files with the LEAN prover.",
