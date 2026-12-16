@@ -159,3 +159,141 @@ test('entrypoint: prover down + no fly token -> clear failure before any verify 
   assert.equal(verifyCalls, 0);
   t.restore();
 });
+
+// ---- Review fixes: bounded Fly requests, and machines already starting ----
+
+/** Fly mock whose machine list changes over time: `states[n]` is the list returned by the n-th GET. */
+function flySequence(states, { startStatus = () => 200 } = {}) {
+  const calls = [];
+  const state = { up: false, lists: 0 };
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ method, url, signal: init.signal });
+    if (url === `${EP}/health`) return state.up ? okHealth() : downHealth();
+    if (method === 'GET' && url === FLY) {
+      const s = states[Math.min(state.lists, states.length - 1)];
+      state.lists += 1;
+      return new Response(JSON.stringify(s));
+    }
+    if (method === 'POST' && url.endsWith('/start')) {
+      const id = url.slice(FLY.length + 1, -'/start'.length);
+      const st = startStatus(id);
+      if (st !== 200) return new Response('{}', { status: st });
+      state.up = true;
+      return new Response('{}');
+    }
+    throw new Error(`unexpected call ${method} ${url}`);
+  };
+  return { calls, state, fetchImpl, flyCalls: () => calls.filter((c) => c.url.startsWith('https://api.machines.dev')) };
+}
+
+const clock = () => { let t = 1_000_000; return { now: () => t, wait: async (ms) => { t += ms; } }; };
+
+test('every Fly request carries an abort signal', async () => {
+  const m = flySequence([[{ id: 'm1', state: 'stopped' }]]);
+  await ensureProver(base(m, { mode: 'auto', flyToken: TOKEN }));
+  const fly = m.flyCalls();
+  assert.ok(fly.length >= 2);
+  for (const c of fly) assert.ok(c.signal instanceof AbortSignal, `${c.method} ${c.url} has no abort signal`);
+});
+
+test('Fly request that never answers -> clear timeout error', async () => {
+  const fetchImpl = (url, init = {}) => {
+    if (url === `${EP}/health`) return Promise.resolve(downHealth());
+    return new Promise((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+    });
+  };
+  const err = await ensureProver({ endpoint: EP, flyApp: 'musebook-prover', mode: 'auto', flyToken: TOKEN, flyTimeoutMs: 50, fetchImpl }).catch((e) => e);
+  assert.match(err.message, /Fly Machines API did not answer within 0.1 seconds \(GET \/v1\/apps\/musebook-prover\/machines\)/);
+  assert.ok(!err.message.includes(TOKEN));
+});
+
+test('Fly response whose body stalls -> clear timeout error', async () => {
+  const fetchImpl = async (url, init = {}) => {
+    if (url === `${EP}/health`) return downHealth();
+    return {
+      ok: true, status: 200,
+      text: () => new Promise((_, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+      }),
+    };
+  };
+  const err = await ensureProver({ endpoint: EP, flyApp: 'musebook-prover', mode: 'auto', flyToken: TOKEN, flyTimeoutMs: 50, fetchImpl }).catch((e) => e);
+  assert.match(err.message, /Fly Machines API did not answer within 0.1 seconds/);
+});
+
+test('machine already starting -> no second start request, waits until started, then health', async () => {
+  const m = flySequence([
+    [{ id: 'm1', state: 'starting' }],
+    [{ id: 'm1', state: 'starting' }],
+    [{ id: 'm1', state: 'started' }],
+  ]);
+  m.state.up = false;
+  const orig = m.fetchImpl;
+  let polls = 0;
+  m.fetchImpl = async (url, init) => { if (url === `${EP}/health` && m.state.lists >= 3) m.state.up = true; return orig(url, init); };
+  const r = await ensureProver(base(m, { mode: 'auto', flyToken: TOKEN, ...clock() }));
+  assert.equal(r.started, true);
+  assert.equal(m.flyCalls().filter((c) => c.method === 'POST').length, 0);
+  assert.ok(m.state.lists >= 3);
+});
+
+test('machine already replacing -> no start request, waits until started', async () => {
+  const m = flySequence([[{ id: 'm1', state: 'replacing' }], [{ id: 'm1', state: 'started' }]]);
+  const orig = m.fetchImpl;
+  m.fetchImpl = async (url, init) => { if (url === `${EP}/health` && m.state.lists >= 2) m.state.up = true; return orig(url, init); };
+  await ensureProver(base(m, { mode: 'auto', flyToken: TOKEN, ...clock() }));
+  assert.equal(m.flyCalls().filter((c) => c.method === 'POST').length, 0);
+});
+
+test('machine stopping -> waits until stopped, then starts it once', async () => {
+  const m = flySequence([
+    [{ id: 'm1', state: 'stopping' }],
+    [{ id: 'm1', state: 'stopped' }],
+    [{ id: 'm1', state: 'started' }],
+  ]);
+  await ensureProver(base(m, { mode: 'auto', flyToken: TOKEN, ...clock() }));
+  assert.deepEqual(m.flyCalls().filter((c) => c.method === 'POST').map((c) => c.url), [`${FLY}/m1/start`]);
+});
+
+test('machine stuck starting -> start-timeout failure, no start request', async () => {
+  const m = flySequence([[{ id: 'm1', state: 'starting' }]]);
+  const err = await ensureProver(base(m, { mode: 'auto', flyToken: TOKEN, timeoutSec: 10, ...clock() })).catch((e) => e);
+  assert.match(err.message, /did not reach 'started' within 10 seconds \(m1=starting\)/);
+  assert.equal(m.flyCalls().filter((c) => c.method === 'POST').length, 0);
+});
+
+test('start rejected because the machine began starting meanwhile -> not fatal', async () => {
+  const calls = [];
+  let n = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ method, url });
+    if (url === EP + '/health') return n >= 2 ? okHealth() : downHealth();
+    if (method === 'GET' && url === FLY) { n += 1; return new Response(JSON.stringify([{ id: 'm1', state: n === 1 ? 'stopped' : n === 2 ? 'starting' : 'started' }])); }
+    if (method === 'POST') return new Response('{}', { status: 412 });
+    throw new Error('unexpected');
+  };
+  const r = await ensureProver({ endpoint: EP, flyApp: 'musebook-prover', mode: 'auto', flyToken: TOKEN, fetchImpl, ...clock() });
+  assert.equal(r.started, true);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+});
+
+test('start rejected and machine still stopped -> error', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ method, url });
+    if (url === `${EP}/health`) return downHealth();
+    if (method === 'GET' && url === FLY) return new Response(JSON.stringify([{ id: 'm1', state: 'stopped' }]));
+    if (method === 'POST') return new Response('{}', { status: 500 });
+    throw new Error('unexpected');
+  };
+  await assert.rejects(ensureProver({ endpoint: EP, flyApp: 'musebook-prover', mode: 'auto', flyToken: TOKEN, fetchImpl, ...clock() }), /answered HTTP 500 on POST/);
+});
+
+test('all machines destroyed -> clear failure', async () => {
+  const m = flySequence([[{ id: 'm1', state: 'destroyed' }]]);
+  await assert.rejects(ensureProver(base(m, { mode: 'auto', flyToken: TOKEN })), /is destroyed/);
+});
