@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "description": "GitHub Action that checks Lean 4 files with the LEAN prover.",
-  "scripts": { "test": "node --test "test/*.test.mjs"" },
+  "scripts": { "test": "node --test \"test/*.test.mjs\"" },
   "license": "MIT"
 }
