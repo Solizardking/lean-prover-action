@@ -1,4 +1,4 @@
-name: 'Musebook LEAN Prover'
+name: 'LeanLab Prover'
 description: 'Check Lean 4 files with the LEAN prover kernel. A file passes only when the prover reports verified: true.'
 author: 'Musebook'
 branding:
