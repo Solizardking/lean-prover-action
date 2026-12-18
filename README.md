@@ -84,6 +84,7 @@ same discipline as a rejected prover key.
 | `endpoint` | `https://prover.clawdcompute.us` | Prover base URL. Must be an https origin. The key is sent only here, and redirects are not followed. |
 | `timeout` | `300` | Seconds to wait per file, including retries (10 to 3600). |
 | `max-retries` | `10` | Maximum retries per file while the prover is busy (429) or waking up (502/503/504). |
+| `max-requests` | `0` | Optional total hosted verify/prove POST attempt cap, including retries. `0` means unlimited. Health and Fly Machine calls are separate. |
 | `max-files` | `50` | Fail if more files than this match. |
 | `fly-api-token` | — | Fly API token for the prover app, so the action can start a stopped prover itself. Masked in logs; sent only to `api.machines.dev`. |
 | `fly-app` | `musebook-prover` | Fly app that serves the prover endpoint. |
@@ -97,6 +98,7 @@ same discipline as a rejected prover key.
 | `verified` | Number of files the prover verified. |
 | `failed` | Number of files not verified (failed, timed out, busy, or errored). |
 | `total` | Number of files checked. |
+| `requests` | Hosted verify/prove POST attempts, including retries; not a dollar or token estimate. |
 
 ```yaml
       - uses: Solizardking/lean-prover-action@v1
@@ -155,6 +157,7 @@ The action only accepts results from the Lean checker. A language model's text i
 
 ## How results are decided
 
+- Local preflight rejects oversized files and a request cap smaller than the matched file count before waking the prover or sending source. For example, set `max-requests: '12'` for an explicit ceiling. Exhaustion fails the step; it never skips files as verified. No verdicts are cached, and no telemetry was added.
 - Before any file is checked, the action makes sure the prover is up (see "Starting the prover"). A prover that cannot be reached or started fails the step before any file is sent.
 - A file counts as verified **only** when the prover answers with HTTP 2xx and `verified: true`. A 200 without it (including model text), a timeout, a busy prover, a rejected key or a network error all count as not verified, and the step fails.
 - The prover runs one job at a time. On `429` the action waits for `Retry-After` (seconds or an HTTP date) and retries, up to `max-retries` times and within the per-file timeout. `502`, `503` and `504` are retried the same way.
