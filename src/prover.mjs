@@ -18,11 +18,12 @@ export function parseRetryAfter(value, nowMs = Date.now()) {
  * `verified` is true only when the prover answers 2xx with verified === true.
  * Retries while the prover is busy (429), honouring Retry-After, until `deadline`, at most MAX_RETRIES times. 502/503/504 are retried the same way.
  */
-export async function checkSource({ endpoint, apiKey, route, source, project, deadline, fetchImpl = globalThis.fetch, now = Date.now, wait = sleep, maxRetries = MAX_RETRIES }) {
+export async function checkSource({ endpoint, apiKey, route, source, project, deadline, fetchImpl = globalThis.fetch, now = Date.now, wait = sleep, maxRetries = MAX_RETRIES, reserveRequest = () => true, hasBudget = () => true }) {
   let attempt = 0;
   for (;;) {
     const remaining = deadline - now();
     if (remaining <= 0) return { status: 'timed_out', verified: false, detail: 'Gave up waiting for the prover.' };
+    if (!reserveRequest()) return { status: 'budget_exhausted', verified: false, detail: 'Hosted proof request budget exhausted; no verdict.' };
     let r;
     try {
       r = await fetchImpl(`${endpoint}/v1/${route}`, {
@@ -39,6 +40,7 @@ export async function checkSource({ endpoint, apiKey, route, source, project, de
     if (r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504) {
       attempt += 1;
       if (attempt > maxRetries) return { status: r.status === 429 ? 'busy' : 'prover_error', verified: false, detail: `Prover kept answering HTTP ${r.status} after ${maxRetries} retries.` };
+      if (!hasBudget()) return { status: 'budget_exhausted', verified: false, detail: 'Hosted proof request budget exhausted; no verdict.' };
       const ra = parseRetryAfter(r.headers.get('retry-after'), now());
       const fallback = r.status === 429 ? 5 * attempt * 1000 : Math.min(30_000, 5_000 * attempt);
       const delay = Math.min(60_000, Math.max(1000, ra && ra > 0 ? ra : fallback));

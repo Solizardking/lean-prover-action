@@ -36,6 +36,10 @@ inputs:
     description: 'Stop with an error if more than this many files match.'
     required: false
     default: '50'
+  max-requests:
+    description: 'Total hosted verify/prove POST attempts, including retries. 0 means unlimited. Excludes health and Fly API calls.'
+    required: false
+    default: '0'
   fly-api-token:
     description: 'Fly API token for the prover app, so the action can start a stopped prover itself — no human deploy or wake-up first. Store it as a repository secret. Sent only to api.machines.dev.'
     required: false
@@ -52,6 +56,8 @@ inputs:
     required: false
     default: '180'
 outputs:
+  requests:
+    description: 'Number of hosted verify/prove POST attempts, including retries.'
   verified:
     description: 'Number of files the prover verified.'
   failed:
